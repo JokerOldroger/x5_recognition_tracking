@@ -2,11 +2,13 @@
 
 import argparse
 from contextlib import ExitStack
+from http.server import ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
 import sys
-from time import perf_counter_ns
+from threading import Thread
+from time import monotonic, perf_counter_ns
 
 import cv2
 import numpy as np
@@ -85,7 +87,7 @@ def draw_tracks(frame, tracks):
         )
 
 
-def run(args):
+def run(args, web=None):
     if args.input is not None and not args.input.is_file():
         raise ValueError(f"Input video not found: {args.input}")
     is_camera = args.camera is not None
@@ -113,6 +115,7 @@ def run(args):
 
         frame_count = 0
         tracked_frames = 0
+        next_web_frame = 0.0
         size = None
         while args.max_frames == 0 or frame_count < args.max_frames:
             read_start_ns = perf_counter_ns()
@@ -140,7 +143,8 @@ def run(args):
             )
             detect_end_ns = perf_counter_ns()
             # ByteTrack can mutate its input array. Keep the original candidates in the record.
-            candidate_boxes = detections.tolist() if records is not None else None
+            publish_frame = web is not None and monotonic() >= next_web_frame
+            candidate_boxes = detections.tolist() if records is not None or publish_frame else None
             track_start_ns = perf_counter_ns()
             # Advance ByteTrack once even on empty frames. Both sizes use original pixels.
             active_tracks = tracker.update(detections, size, size)
@@ -152,12 +156,21 @@ def run(args):
                 resources.callback(writer.release)
                 if not writer.isOpened():
                     raise RuntimeError(f"Could not create output video: {args.output}")
-            if writer is not None or args.preview:
+            if writer is not None or args.preview or publish_frame:
                 draw_tracks(frame, tracks)
             if writer is not None:
                 writer.write(frame)
             frame_count += 1
             tracked_frames += bool(tracks)
+            if publish_frame:
+                for x1, y1, x2, y2, _score in candidate_boxes:
+                    cv2.rectangle(frame, (round(x1), round(y1)), (round(x2), round(y2)), (0, 180, 255), 1)
+                web.set_state(
+                    f"候选球框 {len(candidate_boxes)} · 已确认轨迹 {len(tracks)}",
+                    f"已处理 {frame_count} 帧，其中 {tracked_frames} 帧有确认轨迹",
+                )
+                web.update_frame(frame)
+                next_web_frame = monotonic() + 0.15
             if records is not None:
                 records.write(json.dumps({
                     "frame": frame_count,
@@ -187,6 +200,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Write an annotated MP4")
     parser.add_argument("--records", type=Path, help="Write frame records as JSON Lines")
     parser.add_argument("--preview", action="store_true", help="Show a window (q or Esc to exit)")
+    parser.add_argument("--web-port", type=int, help="Serve live preview on the local loopback interface")
     parser.add_argument("--max-frames", type=int, default=0, help="0 processes the entire input")
     parser.add_argument("--hsv-low", type=int, nargs=3, default=(24, 75, 65), metavar=("H", "S", "V"))
     parser.add_argument("--hsv-high", type=int, nargs=3, default=(85, 255, 255), metavar=("H", "S", "V"))
@@ -209,7 +223,20 @@ def main():
         parser.error("output video must have an .mp4 extension")
 
     try:
-        run(args)
+        if args.web_port is None:
+            run(args)
+        else:
+            from .animal_dialogue import Preview
+
+            web = Preview()
+            web.set_state("正在打开视频源…")
+            handler = web.handler("网球追踪调试", "橙色框表示候选球，绿色框和编号表示已确认的轨迹。")
+            with ThreadingHTTPServer(("127.0.0.1", args.web_port), handler) as server:
+                Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    run(args, web)
+                finally:
+                    server.shutdown()
     except (OSError, ImportError, ValueError, RuntimeError, cv2.error) as exc:
         parser.exit(1, f"Tennis tracking failed: {exc}\n")
     except KeyboardInterrupt:

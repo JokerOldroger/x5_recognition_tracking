@@ -40,6 +40,80 @@ prepare_config.py 如果提示配置校验失败，先修正所报告的参数�
 
 日志窗口按 Ctrl+C 只退出日志查看。若误按 Ctrl+S 导致终端暂停，可以用 Ctrl+Q 恢复显示。
 
+## 动物图片科普
+
+将单张动物照片对准摄像头预览中的方框。连续四次识别到同一种动物后，USB 扬声器会播放中文科普。同一张图持续出现在画面里时只播一次。支持狗、猫、狮子、老虎、大象、大熊猫、小熊猫、斑马、王企鹅和棉尾兔图片。程序通过 OpenCV 在 CPU 上运行，模型准备好后可以离线使用。
+
+在 Linux 安装 OpenCV 和音频依赖，并准备 ONNX Model Zoo 的 SqueezeNet 1.1 模型：
+
+```bash
+sudo apt install python3-opencv espeak-ng alsa-utils
+mkdir -p ~/animal-model
+curl -fL https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/squeezenet/model/squeezenet1.1-7.onnx -o ~/animal-model/squeezenet1.1-7.onnx
+curl -fL https://cdn.jsdelivr.net/gh/onnx/models@main/validated/vision/classification/synset.txt -o ~/animal-model/synset.txt
+```
+
+离线 X5 可以从电脑拷贝这两个文件到 `~/animal-model`，并用同架构的 Ubuntu 22.04 安装包准备依赖。进入项目目录后可单独测试扬声器、用已保存的照片试播，或在图形会话里打开摄像头：
+
+```bash
+python3 -m dingdong.speech
+python3 -m dingdong.animal_guide --image /path/to/animal.jpg
+python3 -m dingdong.animal_guide --camera /dev/video0
+```
+
+如果摄像头被手势服务或其他预览程序占用，先结束占用摄像头的程序。按 Q 或 Esc 退出预览。没有显示器时，在摄像头命令后加 `--no-preview`，按 Ctrl+C 退出。若默认扬声器没有声音，用 `aplay -l` 查看声卡号及设备号，再添加例如 `--audio-device plughw:1,0`。测试画面时可以加 `--mute`。该程序独立运行，不连接 H60。
+
+### 上海东方明珠
+
+在模型目录下放置 `landmarks/oriental-pearl/*.jpg` 参考照片后，程序会离线比对图片特征，匹配时播报东方明珠的中文讲解。放到镜头前的实际卡片图片也可以作为参考图加入目录，重启程序后生效。识别范围取决于参考照片，新角度、插画或大幅裁剪的图片可能需要添加对应参考图。离线播报文件放在模型目录的 `audio/oriental-pearl-tower.wav`。
+
+可问“这是什么建筑呀”“这是什么塔”或“介绍一下”。讲解中的位置及高度来自[上海市政府介绍](https://english.shanghai.gov.cn/en-ScenicSpots/20231205/19a5f5184eca45728fd57a4d4c8efc61.html)。
+
+### 语音提问与浏览器预览
+
+已部署的 X5 可通过 `~/animal-guide/run-dialogue.sh` 启动。它用离线 Vosk 普通话模型监听“这是什么动物呀”“它叫什么”等问题，用提问后的连续画面确认动物，再播放对应的 WAV。播报时暂停识别语音。设备可以用 `--mic`、`--audio-device` 和 `--camera` 指定。
+
+从 Windows 的项目目录启动并转发预览端口：
+
+```powershell
+ssh -t -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 -i .codex-vm/id_vm_admin sunrise@192.168.127.10 ~/animal-guide/run-dialogue.sh
+```
+
+保持 SSH 窗口打开，在 Windows 浏览器访问 `http://127.0.0.1:8765`。按 Ctrl+C 停止。画面中的方框是分类区域，标签显示动物类别和模型分数。
+
+如果 X5 已同时部署网球追踪，可将 SSH 命令末尾改为 `~/animal-guide/run-interactive.sh`。说“叮咚跟着我”切到网球追踪，说“这是什么动物呀”清零模拟轮速并切到动物识别。回答后等待下一条口令，也可以说“停下来”退出跟球状态。此入口在浏览器显示模拟轮速，不向 H60 发送指令。
+
+### DeepSeek 在线科普问答
+
+识别到动物或东方明珠后，可以问“它有多高”“它吃什么”等后续问题。程序从 X5 的 `~/animal-guide/knowledge/<主题>/` 读取资料，向 DeepSeek 发送识别主题、提问文字及少量候选资料。模型只选择资料编号，页面回显对应的原文和文件名。摄像头画面和麦克风录音在 X5 本地处理。原有识图和预录讲解可离线使用，联网补充回答显示在页面，也可以用浏览器的“朗读资料回答”按钮播放。
+
+在 X5 上配置 API 密钥，输入时终端不会显示。也可用环境变量 `DEEPSEEK_API_KEY`。默认使用 `deepseek-flash`，可通过 `--deepseek-model` 指定模型。
+
+```bash
+umask 077
+mkdir -p ~/.config/dingdong
+read -rs -p 'DeepSeek API key: ' key
+printf '%s\n' "$key" > ~/.config/dingdong/deepseek.key
+unset key
+chmod 600 ~/.config/dingdong/deepseek.key
+```
+
+重启交互程序。资料目录结构示例为 `knowledge/oriental-pearl-tower/01-shanghai.md`、`knowledge/dog/feeding.txt`。资料使用 UTF-8 的 `.md` 或 `.txt`，每行写一条审核过、适合直接展示给儿童的完整答案，建议不超过 220 字。可从 Windows 项目目录把本地 `knowledge` 目录上传到 X5，`X5_IP` 换成有线或热点地址：
+
+```powershell
+scp -r -i .codex-vm/id_vm_admin .\knowledge sunrise@X5_IP:animal-guide/
+```
+
+上传后下一次提问会读取新资料，无需重启。PDF、Word 文件先整理为上述文本格式。资料用于检索问答，上传不会重新训练模型。请放入允许发送给 DeepSeek 的科普资料。
+
+## H60 S6 全灯状态
+
+灯光默认暖黄 `(255,192,80)`。成功识图或找到知识资料后显示淡绿 `(155,255,170)` 2.5 秒，网球追踪模式显示橙色 `(255,105,20)`。停止跟球、无法确认答案或状态失效后回到暖黄。
+
+X5 交互程序与持有串口的 `dingdong` 服务使用同一个 `DINGDONG_RGB_STATE` 绝对路径，例如 `/home/sunrise/animal-guide/runtime/rgb-state`。通过服务环境变量为桥接程序配置该路径，启动交互程序时使用同一环境变量或 `--rgb-state`。两者必须能以服务用户读写该路径。启用前先完成 H60 固件集成。
+
+将 `firmware/h60_rgb.c` 和 `firmware/h60_rgb.h` 加入 H60 固件工程。用板上 S6 的实际驱动实现 `H60RgbFill`，将 RGB 颜色写给所有灯珠，并按灯带规格设置灯珠数量及颜色顺序。初始化驱动后调用 `h60_rgb_init`，周期调用 `h60_rgb_tick`。在 CRC 校验成功后的串口分发里，把 `0x18` 的三字节 RGB 载荷交给 `h60_rgb_set`，用原协议格式返回 `0x98` ACK，状态字节使用函数返回值，模式使用当前模式，剩余载荷填零。灯光命令不参与运动授权或运动看门狗。约两秒未收到灯光命令时固件回到暖黄。
+
 ## 动作参数
 
 默认轮速为 120 mm/s。比耶转圈三秒，再点头。张开手掌先摇头，再后退 0.6 秒。左右指默认转向 0.6 秒，停顿 0.2 秒，再以 120 mm/s 前进 0.8 秒。旧配置中的已有校准值会保留，实际数值以板子的 config.json 为准。
@@ -74,6 +148,14 @@ prepare_config.py 如果提示配置校验失败，先修正所报告的参数�
 本包仅包含 X5 上位机代码、配置示例、说明和测试，不包含 STM32 源码、烧录固件或 /opt/tros 中的模型和算法安装包。当前配套 H60 固件已烧录时无需再次烧录。
 
 ## 绿色网球追踪测试
+
+已部署的 X5 可以通过 SSH 转发在 Windows 浏览器查看实时追踪。先退出占用摄像头的动物问答，然后在 Windows 项目目录运行：
+
+```powershell
+ssh -t -o ExitOnForwardFailure=yes -L 8765:127.0.0.1:8765 -i .codex-vm/id_vm_admin sunrise@192.168.127.10 ~/tennis-guide/run-tennis.sh --camera /dev/video0 --web-port 8765 --records live-tracks.jsonl
+```
+
+浏览器打开 `http://127.0.0.1:8765`。橙框是 HSV 检出的候选球，绿框和编号是 ByteTrack 确认的轨迹。按 Ctrl+C 结束，逐帧记录保存在 X5 的 `~/tennis-guide/live-tracks.jsonl`。
 
 测试入口用 OpenCV 对相机或视频画面做 HSV 分割，按面积、圆度和长宽比筛出黄绿色球框。轮廓圆度与长宽比的乘积作为候选分数，交给 [RDK Model Zoo 的官方 ByteTrack](https://github.com/D-Robotics/rdk_model_zoo/blob/main/samples/vision/bytetrack/runtime/python/README.md) 关联相邻帧。每帧都推进跟踪器，暂时丢球时可以保留待恢复的轨迹。整个测试在 CPU 上运行，无需下载 BPU 模型。入口只处理视频、预览和记录。
 

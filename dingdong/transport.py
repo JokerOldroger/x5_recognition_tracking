@@ -3,7 +3,7 @@ import os
 import struct
 import time
 from dataclasses import dataclass
-from .core import Decoder, encode, PING, MODE, CONTROL, STOP, GAMEPAD_REQUEST, ACCEPT_REQUEST
+from .core import Decoder, encode, PING, MODE, CONTROL, STOP, GAMEPAD_REQUEST, ACCEPT_REQUEST, SET_RGB
 
 
 @dataclass
@@ -48,11 +48,11 @@ class SerialLink:
         self.sequence = 0
         self.serial.reset_input_buffer()
 
-    def request(self, command, payload=b""):
+    def request(self, command, payload=b"", *, timeout=0.15):
         self.sequence = (self.sequence + 1) & 255
         try:
             self.serial.write(encode(command, self.sequence, payload))
-            deadline = time.monotonic() + 0.15
+            deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 for cmd, seq, data in self.decoder.feed(self.serial.read(64)):
                     if cmd == (command | 0x80) and seq == self.sequence and len(data) == 6:
@@ -77,6 +77,9 @@ class SerialLink:
 
     def control(self, pose):
         return self.request(CONTROL, pose.pack())
+
+    def set_rgb(self, colour):
+        return self.request(SET_RGB, bytes(colour), timeout=0.03)
 
     def stop(self):
         return self.request(STOP)

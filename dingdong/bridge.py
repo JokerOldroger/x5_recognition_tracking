@@ -13,6 +13,7 @@ from ai_msgs.msg import PerceptionTargets
 from std_srvs.srv import SetBool
 
 from .core import DEFAULT_CONFIG, validate_config, GestureGate, Action, Pose, GESTURE_ACTIONS
+from .lighting import read_colour
 from .transport import SerialLink
 
 
@@ -37,6 +38,12 @@ class Bridge(Node):
             PerceptionTargets, cfg["gesture_topic"], self.on_gesture, qos_profile_sensor_data)
         self.arm_service = self.create_service(SetBool, "/dingdong/enable_host", self.on_enable)
         self.timer = self.create_timer(0.05, self.tick)
+        self.rgb_state_path = os.environ.get("DINGDONG_RGB_STATE")
+        if self.rgb_state_path:
+            self.rgb_link = None
+            self.rgb_colour = None
+            self.next_rgb_send = 0.0
+            self.rgb_timer = self.create_timer(0.2, self.update_rgb)
         if cfg["enable_motion"]:
             # Allow cold-boot USB enumeration once. Missing MCU must not stop
             # the camera/recognition process or cause later automatic rearming.
@@ -47,6 +54,28 @@ class Bridge(Node):
             self.enable()
         else:
             self.get_logger().info("Manual mode. Press START alone or call /dingdong/enable_host to request control.")
+
+    def update_rgb(self):
+        if self.link is None:
+            self.rgb_link = None
+            return
+        now = time.monotonic()
+        if self.link is not self.rgb_link:
+            self.rgb_link = self.link
+            self.rgb_colour = None
+            self.next_rgb_send = 0.0
+        if now < self.next_rgb_send:
+            return
+        colour = read_colour(self.rgb_state_path)
+        try:
+            if self.link.set_rgb(colour).status != 0:
+                raise RuntimeError("H60 rejected SET_RGB")
+        except RuntimeError as exc:
+            self.next_rgb_send = now + 5.0
+            self.get_logger().warn(f"H60 lighting unavailable: {exc}")
+        else:
+            self.next_rgb_send = now + (0.2 if colour != self.rgb_colour else 0.6)
+            self.rgb_colour = colour
 
     def enable(self, request_token=None):
         self.action = None

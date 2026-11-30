@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 PING, CONTROL, MODE, STOP = 0x01, 0x10, 0x11, 0x12
 GAMEPAD_REQUEST, ACCEPT_REQUEST = 0x13, 0x14
+SET_RGB = 0x18
 GESTURE_ACTIONS = {
     3: "Victory: turn then nod",
     5: "Palm: shake then reverse",
