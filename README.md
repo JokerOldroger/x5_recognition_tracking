@@ -188,3 +188,22 @@ python -m dingdong.tennis_tracking --model-zoo "$HOME/rdk_model_zoo" \
 JSONL 保留 `frame`、`candidates` 和 `tracks`。每条轨迹包含 `track_id`、原图像素框 `bbox_xyxy`、球心 `center_xy` 和形状分数。新增的 `frame_size_px` 按宽、高存储，`candidate_boxes` 按 `[x1, y1, x2, y2, score]` 记录送入 ByteTrack 前的候选。候选为零时可检查 HSV 阈值和最小面积。有候选但没有轨迹时，可结合前后帧检查轨迹确认和关联。球过远、运动模糊、相邻帧球框重叠太低或场景里有同色圆物时，可能丢轨、换 ID 或误检。
 
 `timing_ms` 分别记录读取画面、检测和跟踪更新的本机耗时，可用同一段录像比较优化前后的各阶段。`read` 包含等待摄像头或解码视频的时间。检测复用该视频流的 HSV 和掩膜缓冲区。同一条流使用固定分辨率，分辨率在中途变化时，程序报告出错帧并结束本次处理。
+
+## Qwen 动物园上海话问答
+
+在原交互启动命令后追加 `--dialogue-config dialogue/qwen-zoo.json` 即启用 Qwen；不传此参数仍使用原 DeepSeek 资料选择流程。启动工作目录应为项目根目录。部署时同时上传 `dingdong/` 和 `dialogue/`。
+
+配置入口为 `dialogue/qwen-zoo.json`：模型默认为 `qwen-plus`，北京服务地址可按百炼账号实际地域修改，API Key 与服务地域必须匹配。密钥不写入仓库，通过 `DASHSCOPE_API_KEY` 或 `~/.config/dingdong/qwen.key` 读取。在 X5 的 Bash 终端执行：
+
+```bash
+umask 077
+mkdir -p ~/.config/dingdong
+read -rs -p 'Qwen API Key: ' qwen_key
+printf '%s\n' "$qwen_key" > ~/.config/dingdong/qwen.key
+unset qwen_key
+chmod 600 ~/.config/dingdong/qwen.key
+```
+
+在阿里云百炼控制台 https://bailian.console.aliyun.com/ 创建密钥。角色学习文档是 `dialogue/zoo-shanghai.md`，修改后重启生效；文档是提示词示例，不是模型训练。可说“叮咚，我们到动物园啦”，无需先识图即可提问；首次成功生成回答时提示词要求以“哈喽呀”开场。动物识别和预录讲解沿用原流程，后续问题由 Qwen 结合主题资料与最近六轮对话生成，页面标注为生成内容。没有资料时允许一般动物常识，不编造现场路线或动物动作。重启清除会话记忆。
+
+配置中的 qwen3-tts-flash 使用 Jada 音色合成 WAV，由 X5 扬声器自动播放。麦克风使用普通话 Vosk，播放期间暂停收音。X5 配置和验收见 [动物园接入计划](dialogue/PLAN.md)。

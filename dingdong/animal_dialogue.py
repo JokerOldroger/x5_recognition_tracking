@@ -17,6 +17,7 @@ import numpy as np
 
 from .animal_guide import SUBJECTS, Classifier, display_label, recording_for
 from .knowledge import DEFAULT_KEY, Knowledge, load_key
+from .qwen_dialogue import QwenDialogue
 from .lighting import LightState
 from .speech import Commentary
 from .tennis_tracking import create_tracker, detect_tennis_balls, draw_tracks, snapshot_track
@@ -77,6 +78,8 @@ def voice_command(text):
         return "animal"
     if any(command in normalized for command in FOLLOW):
         return "follow"
+    if any(word in normalized for word in ("动物园", "小导游", "上海话", "哈喽", "逛逛", "白相")):
+        return "knowledge"
     if re.search(r"什么|为什么|怎么|哪里|哪儿|多高|多大|多长|多久|多少|几米|几岁|几种|哪一年|吗$", normalized):
         return "knowledge"
     return None
@@ -137,7 +140,7 @@ class Preview:
         return Handler
 
 
-def listen(recorder, recognizer, commands, stopped, paused):
+def listen(recorder, recognizer, commands, stopped, paused, zoo=False):
     while not stopped.is_set():
         samples = recorder.stdout.read(3200)
         if not samples:
@@ -149,6 +152,8 @@ def listen(recorder, recognizer, commands, stopped, paused):
         if recognizer.AcceptWaveform(samples):
             text = json.loads(recognizer.Result()).get("text", "")
             command = voice_command(text)
+            if zoo and text.strip() and command is None:
+                command = "knowledge"
             if command:
                 commands.put((command, text))
 
@@ -230,14 +235,17 @@ def camera_session(args, preview, commands, stopped, paused, speaker, knowledge,
                 candidate, matches = None, 0
                 preview.set_state("已停止跟球 · 模拟轮速 0 · 正在识图…")
             elif command == "knowledge" and not paused.is_set() and ball is None:
-                if last_subject is None:
+                if last_subject is None and not isinstance(knowledge, QwenDialogue):
                     preview.set_state("请先问这是什么动物或建筑")
                 elif not knowledge.key:
                     preview.set_state("在线问答未配置 · 模拟轮速 0")
                 else:
                     paused.set()
                     preview.set_state("正在查找科普资料…")
-                    online_answer = executor.submit(knowledge.answer, last_subject, question)
+                    if isinstance(knowledge, QwenDialogue):
+                        online_answer = executor.submit(knowledge.spoken_answer, last_subject, question, args.audio_device)
+                    else:
+                        online_answer = executor.submit(knowledge.answer, last_subject, question)
             elif command == "follow" and not paused.is_set():
                 if args.model_zoo is None:
                     preview.set_state("当前未启用网球调试")
@@ -296,6 +304,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, default=Path("model"))
     parser.add_argument("--asr-model", type=Path, default=Path("vosk-model-small-cn-0.22"))
+    parser.add_argument("--dialogue-config", type=Path, help="Qwen zoo JSON configuration")
     parser.add_argument("--knowledge-dir", type=Path, default=Path("knowledge"))
     parser.add_argument("--deepseek-key-file", type=Path, default=DEFAULT_KEY)
     parser.add_argument("--deepseek-model", default=os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"))
@@ -307,7 +316,8 @@ def main():
     parser.add_argument("--rgb-state", default=os.environ.get("DINGDONG_RGB_STATE"),
                         help="Optional state file shared with the H60 bridge")
     args = parser.parse_args()
-    knowledge = Knowledge(args.knowledge_dir, load_key(args.deepseek_key_file), args.deepseek_model)
+    knowledge = (QwenDialogue(args.knowledge_dir, args.dialogue_config) if args.dialogue_config
+                 else Knowledge(args.knowledge_dir, load_key(args.deepseek_key_file), args.deepseek_model))
     from vosk import KaldiRecognizer, Model, SetLogLevel
 
     SetLogLevel(-1)
@@ -327,7 +337,7 @@ def main():
             ["arecord", "-q", "-D", args.mic, "-c", "1", "-r", "16000", "-f", "S16_LE", "-t", "raw"],
             stdout=subprocess.PIPE,
         )
-        Thread(target=listen, args=(recorder, recognizer, commands, stopped, paused), daemon=True).start()
+        Thread(target=listen, args=(recorder, recognizer, commands, stopped, paused, isinstance(knowledge, QwenDialogue)), daemon=True).start()
         Thread(target=server.serve_forever, daemon=True).start()
         print(f"Preview ready on X5 loopback port {args.port}.", flush=True)
         with ThreadPoolExecutor(max_workers=1) as executor:

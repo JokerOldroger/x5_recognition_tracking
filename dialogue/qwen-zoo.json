@@ -1,0 +1,13 @@
+{
+  "model": "qwen-plus",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "api_key_env": "DASHSCOPE_API_KEY",
+  "key_file": "~/.config/dingdong/qwen.key",
+  "prompt_file": "zoo-shanghai.md",
+  "timeout_seconds": 15,
+  "tts": {
+    "url": "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+    "model": "qwen3-tts-flash",
+    "voice": "Jada"
+  }
+}
